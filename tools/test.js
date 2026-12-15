@@ -2724,7 +2724,7 @@ function testTd() {
   }
   ok(!!openCell, 'خانه‌ی خالی برای پیش‌نمایش پیدا شد');
   const kinds = Object.keys(E.TOWERS);
-  ok(kinds.length === 4, 'چهار نوع برج هست');
+  ok(kinds.length === 5, 'پنج نوع برج هست');
   const ranges = [];
   for (const k of kinds) {
     const p1 = pv(board, openCell.r, openCell.c, k);
@@ -2741,6 +2741,27 @@ function testTd() {
   ok((pv(poor, openCell.r, openCell.c, 'archer') || { fits: true }).fits === false, 'با پول کم قابل ساخت نیست');
   ok(pv(board, openCell.r, openCell.c, 'nope') === null, 'برج ناشناخته پیش‌نمایش ندارد');
   ok(board.towers.length === 0 && board.money === 200, 'پیش‌نمایش نه برج می‌سازد نه پول کم می‌کند');
+
+  // Keep the aura contract explicit: adjacent attack towers get one Beacon's buff.
+  const beaconBoard = E.createGame({ path: board.path, money: 1000 });
+  let beaconSpot = null, archerSpot = null;
+  for (let rr = 0; rr < E.GH && !beaconSpot; rr++) {
+    for (let cc = 0; cc < E.GW && !beaconSpot; cc++) {
+      if (!E.canBuild(beaconBoard, rr, cc)) continue;
+      for (const [dr, dc] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+        const ar = rr + dr, ac = cc + dc;
+        if (E.canBuild(beaconBoard, ar, ac)) { beaconSpot = [rr, cc]; archerSpot = [ar, ac]; break; }
+      }
+    }
+  }
+  ok(!!beaconSpot && !!archerSpot, 'Beacon test: adjacent beacon and attack tower positions found');
+  if (beaconSpot && archerSpot) {
+    ok(!!E.build(beaconBoard, beaconSpot[0], beaconSpot[1], 'beacon'), 'Beacon can be built');
+    ok(!!E.build(beaconBoard, archerSpot[0], archerSpot[1], 'archer'), 'Archer beside beacon can be built');
+    const buff = E.buffFor(beaconBoard, beaconBoard.towers[1]);
+    ok(buff.damage === E.TOWERS.beacon.auraDamage && buff.range === E.TOWERS.beacon.auraRange,
+      'Beacon boosts adjacent tower damage and range');
+  }
 
   // و صفحه باید همین گزاره را صدا بزند، نه شرط خودش را داشته باشد
   const tdHtml = fs.readFileSync(path.join(ROOT, 'www/games/tower-defence/index.html'), 'utf8');
@@ -2827,12 +2848,18 @@ function testTd() {
   ok(nineWins >= 4, 'nine towers upgraded to the top level clear all twenty waves (' + nineWins + '/5)');
   for (const kind of Object.keys(E.TOWERS)) {
     let rising = true, dearer = true;
+    if (kind === 'beacon') {
+      const st0 = E.towerStats(kind, 0), st1 = E.towerStats(kind, 1);
+      if (!(st1.auraDamage > st0.auraDamage && st1.auraRange >= st0.auraRange)) rising = false;
+    }
     for (let l = 1; l <= ML; l++) {
       const a = E.towerStats(kind, l - 1), b = E.towerStats(kind, l);
-      if (!(b.dps > a.dps && b.range >= a.range)) rising = false;
+      if (kind === 'beacon') {
+        if (!(b.auraDamage > a.auraDamage && b.range >= a.range)) rising = false;
+      } else if (!(b.dps > a.dps && b.range >= a.range)) rising = false;
       if (l < ML && !(E.upgradeCost(kind, l) > E.upgradeCost(kind, l - 1))) dearer = false;
     }
-    ok(rising && dearer, kind + ': every level hits harder and costs more than the one before');
+    ok(rising && dearer, kind + ': each upgrade improves its attack or support stats and costs more');
     const S3 = E.createGame({ path: E.genPath(rng(3), { minTurns: 5 }), money: 100000 });
     let spot = null;
     for (let rr = 0; rr < E.GH && !spot; rr++) for (let cc = 0; cc < E.GW && !spot; cc++) if (E.canBuild(S3, rr, cc)) spot = [rr, cc];
@@ -2859,11 +2886,11 @@ function testTd() {
   // نمی‌خواندند، و اعلان «پول کافی نداری» بالای صفحه روی عدد طلا می‌نشست
   const tdPage = fs.readFileSync(path.join(ROOT, 'www/games/tower-defence/index.html'), 'utf8');
   const towerKinds = Object.keys(E.TOWERS);
-  ok(towerKinds.length === 4, 'چهار برج خوانده شد (' + towerKinds.join(',') + ')');
+  ok(towerKinds.length === 5, 'پنج برج خوانده شد (' + towerKinds.join(',') + ')');
   const tdIcons = (tdPage.match(/var ICON = \{([\s\S]*?)\n  \};/) || [])[1] || '';
   ok(towerKinds.every((k) => new RegExp('\\b' + k + ": \\{ base: '[^']+', mark: '[^']+' \\}").test(tdIcons)), 'هر برج شکل پایه و نماد خودش را دارد');
   const tdBases = towerKinds.map((k) => ((tdIcons.match(new RegExp(k + ": \\{ base: '([^']+)'")) || [])[1]));
-  ok(new Set(tdBases).size === 4, 'شکل پایه‌ی چهار برج با هم فرق دارد');
+  ok(new Set(tdBases).size === 5, 'شکل پایه‌ی پنج برج با هم فرق دارد');
   ok(/iconSvg\(k, def\.color\)/.test(tdPage) && /iconPath\(t\.kind, 'mark'\)/.test(tdPage), 'دکمه و نقشه از یک جدول نماد می‌خوانند');
 
   // Each white mark must sit inside its base shape with room for its stroke (#249): the

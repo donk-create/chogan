@@ -72,7 +72,7 @@
      بعد روی خانه می‌زنی، بدون هیچ پنجره‌ای وسط راه. */
   .td-dock {
     width: 100%; max-width: 520px;
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
   }
   .td-buy {
     border: 2px solid transparent; background: var(--c-surface); border-radius: var(--r-md);
@@ -263,11 +263,14 @@ function TdEngineFactory() {
     return { hp: Math.round(hp), count: n };
   }
 
+  // Frost was strengthened and Tesla toned down after strategy tests showed a single-Tesla build dominating.
   var TOWERS = {
     archer: { cost: 60,  range: 2.6, dps: 15, rate: 0.55, splash: 0,   slow: 0,   chain: 0, color: '#E07A5F' },
     cannon: { cost: 115, range: 2.3, dps: 34, rate: 1.5,  splash: 1.0, slow: 0,   chain: 0, color: '#C8783C' },
-    frost:  { cost: 95,  range: 2.2, dps: 8,  rate: 0.9,  splash: 0.9, slow: 0.45, chain: 0, color: '#6BB6C4' },
-    tesla:  { cost: 155, range: 2.5, dps: 26, rate: 0.85, splash: 0,   slow: 0,   chain: 3, color: '#A57BD1' }
+    frost:  { cost: 90,  range: 2.2, dps: 11, rate: 0.85, splash: 1.0, slow: 0.50, chain: 0, color: '#6BB6C4' },
+    tesla:  { cost: 165, range: 2.5, dps: 18, rate: 0.95, splash: 0,   slow: 0,   chain: 3, color: '#A57BD1' },
+    // Support tower: its range is the aura radius, and nearby damage towers get both buffs.
+    beacon: { cost: 140, range: 2.4, dps: 0,  rate: 1.0,  splash: 0,   slow: 0,   chain: 0, auraDamage: 0.22, auraRange: 0.10, color: '#F0C95A' }
   };
 
   // Two more upgrade levels (#245): a tester ended wave 18 with 4233 gold and nothing
@@ -285,6 +288,8 @@ function TdEngineFactory() {
       splash: b.splash * (1 + level * 0.14),
       slow: Math.min(0.68, b.slow * (1 + level * 0.2)),
       chain: b.chain ? b.chain + level : 0,
+      auraDamage: b.auraDamage ? b.auraDamage * (1 + level * 0.25) : 0,
+      auraRange: b.auraRange ? b.auraRange * (1 + level * 0.15) : 0,
       color: b.color
     };
   }
@@ -385,6 +390,22 @@ function TdEngineFactory() {
     return v;
   }
 
+  function buffFor(S, t) {
+    if (!S || !t || t.kind === 'beacon') return { damage: 0, range: 0 };
+    var damage = 0, range = 0;
+    for (var i = 0; i < S.towers.length; i++) {
+      var support = S.towers[i];
+      if (support.kind !== 'beacon') continue;
+      var dx = support.c - t.c, dy = support.r - t.r;
+      var st = towerStats('beacon', support.level);
+      if (dx * dx + dy * dy > st.range * st.range) continue;
+      // Overlapping Beacons use the strongest aura rather than multiplying bonuses.
+      damage = Math.max(damage, st.auraDamage);
+      range = Math.max(range, st.auraRange);
+    }
+    return { damage: damage, range: range };
+  }
+
   function startWave(S, rnd) {
     if (S.waveActive || S.over) return false;
     S.wave++;
@@ -465,18 +486,21 @@ function TdEngineFactory() {
       tw.cd -= dt;
       if (tw.cd > 0) continue;
       var st = towerStats(tw.kind, tw.level);
+      if (tw.kind === 'beacon') continue;
+      var buff = buffFor(S, tw);
+      var effectiveRange = st.range * (1 + buff.range);
       var tx = tw.c + 0.5, ty = tw.r + 0.5;
       var target = null, bestT = -1;
       for (var j = 0; j < S.enemies.length; j++) {
         var en = S.enemies[j];
         var p = posAt(S.geo, en.t);
         var dx = p.x - tx, dy = p.y - ty;
-        if (dx * dx + dy * dy > st.range * st.range) continue;
+        if (dx * dx + dy * dy > effectiveRange * effectiveRange) continue;
         if (en.t > bestT) { bestT = en.t; target = en; }
       }
       if (!target) continue;
       tw.cd = st.rate;
-      var dmg = st.dps * st.rate;
+      var dmg = st.dps * st.rate * (1 + buff.damage);
       var tp = posAt(S.geo, target.t);
       S.effects.push({ kind: tw.kind, x1: tx, y1: ty, x2: tp.x, y2: tp.y, color: st.color });
 
@@ -557,7 +581,7 @@ function TdEngineFactory() {
     GW: GW, GH: GH, TYPES: TYPES, TOWERS: TOWERS, MAX_LEVEL: MAX_LEVEL,
     genPath: genPath, validatePath: validatePath,
     waveComposition: waveComposition, waveScale: waveScale, waveBudget: waveBudget,
-    towerStats: towerStats, upgradeCost: upgradeCost,
+    towerStats: towerStats, upgradeCost: upgradeCost, buffFor: buffFor,
     pathGeometry: pathGeometry, posAt: posAt, createGame: createGame,
     canBuild: canBuild, towerAt: towerAt, build: build, upgrade: upgrade,
     sell: sell, sellValue: sellValue, startWave: startWave, step: step, stars: stars,
@@ -585,7 +609,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TdEngineFa
     { id: 'm5', seed: 505, opts: { down: [2, 3], span: [2, 3], minTurns: 4, minLen: 26 }, fa: 'سراشیب', en: 'Slope', zh: '陡坡', de: 'Steilhang', es: 'Pendiente', pl: 'Zbocze', fr: 'Pente', ar: 'المنحدر', hi: 'ढलान', ru: 'Склон', pt: 'Ladeira', it: 'Pendio', el: 'Πλαγιά', ca: 'Pendent' },
     { id: 'm6', seed: 606, opts: { down: [2, 3], span: [7, 9], minTurns: 4, minLen: 40 }, fa: 'تنگه', en: 'Canyon', zh: '峡谷', de: 'Schlucht', es: 'Cañón', pl: 'Kanion', fr: 'Canyon', ar: 'الأخدود', hi: 'खड्ड', ru: 'Каньон', pt: 'Cânion', it: 'Canyon', el: 'Φαράγγι', ca: 'Canyó' }
   ];
-  var KINDS = ['archer', 'cannon', 'frost', 'tesla'];
+  var KINDS = ['archer', 'cannon', 'frost', 'tesla', 'beacon'];
 
   C.boot({});
   var ctx = C.game({
@@ -597,8 +621,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TdEngineFa
       fa: {
         wave: 'موج', lives: 'جان', money: 'سکه‌ی نقشه',
         startWave: 'شروع موج', nextWave: 'موج بعدی', speed: 'سرعت', auto: 'خودکار', nextIn: 'موج بعد: {n}',
-        archer: 'کمان', cannon: 'توپ', frost: 'یخ', tesla: 'برق',
-        archerD: 'شلیک تند به یک هدف', cannonD: 'انفجار ناحیه‌ای', frostD: 'کند کردن دشمن‌ها', teslaD: 'زنجیره‌ی برق به چند هدف',
+        archer: 'کمان', cannon: 'توپ', frost: 'یخ', tesla: 'برق', beacon: 'فانوس',
+        archerD: 'شلیک تند به یک هدف', cannonD: 'انفجار ناحیه‌ای', frostD: 'کند کردن دشمن‌ها', teslaD: 'زنجیره‌ی برق به چند هدف', beaconD: 'افزایش آسیب و برد برج‌های نزدیک',
         upgrade: 'ارتقا', sell: 'فروش', level: 'سطح', range: 'برد', dps: 'آسیب',
         endless: 'حالت بی‌پایان', endlessGo: 'ادامه بده', mapDone: 'نقشه تمام شد',
         pickMap: 'نقشه', dailyMap: 'نقشه‌ی روزانه', leaked: 'رد شده', kills: 'کشته',
@@ -607,14 +631,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TdEngineFa
         pickTower: 'اول از نوار پایین یک برج انتخاب کن',
         tutTitle0: 'اولین حرکت', tutText0: 'اول از نوار پایین یک برج انتخاب کن و کنار مسیر بزن تا ساخته شود؛ بعد «شروع موج» را بزن.',
         tutTitle1: 'مسیر را ببند', tutText1: 'دشمن‌ها از بالا می‌آیند و به پایین می‌روند. کنار مسیر برج بگذار تا بزنندشان.', tutText1Across: 'دشمن‌ها از چپ می‌آیند و به راست می‌روند. کنار مسیر برج بگذار تا بزنندشان.',
-        tutTitle2: 'چهار برج', tutText2: 'کمان تند می‌زند، توپ ناحیه‌ای، یخ کند می‌کند و برق زنجیره‌ای می‌زند. ترکیبشان مهم است.',
+        tutTitle2: 'پنج برج', tutText2: 'کمان تند می‌زند، توپ ناحیه‌ای، یخ کند می‌کند و برق زنجیره‌ای می‌زند؛ فانوس برج‌های نزدیک را تقویت می‌کند.',
         tutTitle3: 'بیست موج', tutText3: 'بیست موج را دوام بیاور. هرچه جان بیشتری بماند ستاره‌ی بیشتری می‌گیری.'
       },
       en: {
         wave: 'Wave', lives: 'Lives', money: 'Gold',
         startWave: 'Start wave', nextWave: 'Next wave', speed: 'Speed', auto: 'Auto', nextIn: 'Next wave: {n}',
-        archer: 'Archer', cannon: 'Cannon', frost: 'Frost', tesla: 'Tesla',
-        archerD: 'Fast single target', cannonD: 'Splash damage', frostD: 'Slows enemies', teslaD: 'Chains between targets',
+        archer: 'Archer', cannon: 'Cannon', frost: 'Frost', tesla: 'Tesla', beacon: 'Beacon',
+        archerD: 'Fast single target', cannonD: 'Splash damage', frostD: 'Slows enemies', teslaD: 'Chains between targets', beaconD: 'Boosts nearby towers',
         upgrade: 'Upgrade', sell: 'Sell', level: 'Level', range: 'Range', dps: 'Damage',
         endless: 'Endless mode', endlessGo: 'Keep going', mapDone: 'Map complete',
         pickMap: 'Map', dailyMap: 'Daily map', leaked: 'Leaked', kills: 'Kills',
@@ -623,7 +647,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TdEngineFa
         pickTower: 'Pick a tower from the bar below first',
         tutTitle0: 'Your first move', tutText0: 'Pick a tower in the bar below, tap a square beside the path to build it, then press “Start wave”.',
         tutTitle1: 'Block the path', tutText1: 'Enemies walk from top to bottom. Place towers beside the path to stop them.', tutText1Across: 'Enemies walk from left to right. Place towers beside the path to stop them.',
-        tutTitle2: 'Four towers', tutText2: 'Archer is fast, cannon splashes, frost slows and tesla chains. Mixing them matters.',
+        tutTitle2: 'Five towers', tutText2: 'Archer is fast, cannon splashes, frost slows and tesla chains. Beacon boosts nearby towers.',
         tutTitle3: 'Twenty waves', tutText3: 'Survive twenty waves. The more lives you keep, the more stars you earn.'
       },
       pl: {
@@ -878,7 +902,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TdEngineFa
     archer: { base: 'M12 2L22.5 21H1.5Z', mark: 'M12 18.5V9.5M8.6 13L12 9.5L15.4 13' },
     cannon: { base: 'M12 1.5a10.5 10.5 0 1 0 0.01 0Z', mark: 'M6.1 14.8a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0M12.9 14.8a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0M9.5 8.9a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0' },
     frost: { base: 'M12 1.5L21.1 6.75V17.25L12 22.5L2.9 17.25V6.75Z', mark: 'M12 5v14M5.9 8.5l12.2 7M5.9 15.5l12.2-7' },
-    tesla: { base: 'M5.5 1.5h13a2 2 0 0 1 2 2v17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-17a2 2 0 0 1 2-2Z', mark: 'M13.5 4L7 13h4.5l-1 7 6.5-9h-4.5Z' }
+    tesla: { base: 'M5.5 1.5h13a2 2 0 0 1 2 2v17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-17a2 2 0 0 1 2-2Z', mark: 'M13.5 4L7 13h4.5l-1 7 6.5-9h-4.5Z' },
+    beacon: { base: 'M12 1.5L21.5 12L12 22.5L2.5 12Z', mark: 'M12 6v12M6 12h12M8.5 8.5l7 7M15.5 8.5l-7 7' }
   };
   function iconSvg(kind, color) {
     var i = ICON[kind];
@@ -1435,6 +1460,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TdEngineFa
         if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
       }
       g.closePath();
+    } else if (t.kind === 'beacon') {
+      g.moveTo(x, y - s); g.lineTo(x + s, y); g.lineTo(x, y + s); g.lineTo(x - s, y); g.closePath();
     } else {
       g.rect(x - s * 0.85, y - s, s * 1.7, s * 2);
     }
